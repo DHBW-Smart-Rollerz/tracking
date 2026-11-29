@@ -13,6 +13,8 @@
   <depend>smarty_utils</depend>
   <depend>std_msgs</depend>
   <depend>state_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>sensor_msgs_py</depend>
 
   <test_depend>ament_copyright</test_depend>
   <test_depend>ament_flake8</test_depend>

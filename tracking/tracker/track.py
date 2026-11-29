@@ -119,6 +119,8 @@ class Track:
         self.age = 0  # Total number of frames since creation
         self.hits = 1  # Number of successful measurement updates
         self.time_since_update = 0  # Frames since last measurement update
+        self.lidar_hits = 0  # Number of LiDAR updates (fusion)
+        self.lidar_score = 0.0  # Smoothed score of the matched LiDAR objects (fusion)
 
         # Store original detection for reference
         self.last_detection = detection
@@ -190,6 +192,50 @@ class Track:
         self.width = detection.get("width", self.width)
         # Store detection
         self.last_detection = detection
+
+    @staticmethod
+    def lidar_noise_matrix(r_pos: float) -> np.ndarray:
+        """Constant measurement noise matrix R of the LiDAR (2x2, mm²)."""
+        return KalmanFilter.create_measurement_noise_matrix(r_pos=r_pos)
+
+    def lidar_update(
+        self, detection: Dict, R: np.ndarray, score_alpha: float = 0.5
+    ) -> None:
+        """
+        Update the track with a matched LiDAR measurement (fusion variant 1).
+
+        Only the position (Kalman update with the LiDAR noise R) and the width are
+        taken from the LiDAR. Class and score stay those of the camera and hits
+        is not increased, so only the camera confirms tracks. The LiDAR keeps the
+        track alive (time_since_update), e.g. next to the vehicle when passing.
+
+        Args:
+            detection: LiDAR detection dictionary ('center', 'width' in mm)
+            R: Measurement noise matrix of the LiDAR (2x2)
+            score_alpha: Weight of the new LiDAR score in the smoothed lidar_score
+        """
+        z = np.array(
+            [detection["center"]["x"], detection["center"]["y"]], dtype=np.float32
+        )
+        self.state, self.covariance = self.kf.update(
+            s_predict=self.state, Sigma_predict=self.covariance, z=z, R=R
+        )
+        self.time_since_update = 0
+        self.lidar_hits += 1
+        self.lidar_score += score_alpha * (detection.get("score", 1.0) - self.lidar_score)
+        self.width = detection.get("width", self.width)
+
+    def lidar_miss(self, score_alpha: float = 0.5) -> None:
+        """Decay lidar_score when a LiDAR step found no object for this track."""
+        self.lidar_score -= score_alpha * self.lidar_score
+
+    def fused_score(self) -> float:
+        """Camera score combined with the LiDAR confirmation (noisy-OR).
+
+        Without LiDAR (lidar_score 0) this is the camera score. A LiDAR object
+        at the track raises it, a missing one never lowers it below the camera.
+        """
+        return 1.0 - (1.0 - self.score) * (1.0 - self.lidar_score)
 
     def get_state(self) -> Tuple[np.ndarray, np.ndarray]:
         """
@@ -312,8 +358,8 @@ class Track:
         uncertainty = self.get_position_uncertainty()
         confidence = max(0.0, min(1.0, 1.0 - uncertainty / 500.0))
 
-        # Also factor in detection score
-        confidence = (confidence + self.score) / 2.0
+        # Also factor in detection score (camera, confirmed by the LiDAR)
+        confidence = (confidence + self.fused_score()) / 2.0
 
         return {
             "track_id": self.track_id,

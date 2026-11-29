@@ -13,11 +13,21 @@ object_tracking_node:
     export_timing_csv: false  # CSV timing export on shutdown (default: off)
     crossing_tracking_enabled: false  # set to false to disable the crossing tracker entirely
 
+    # --- LiDAR fusion (object_detection_lidar, variant 1) ---
+    # LiDAR objects update the camera object tracks (position, width, keep alive),
+    # class-agnostic, but never create or confirm tracks.
+    lidar_enabled: false            # false: camera-only tracking (unchanged behavior)
+    lidar_r_pos: 20.0               # Measurement noise of the LiDAR position (mm), constant
+    lidar_max_distance: 4.5         # Max Mahalanobis distance for LiDAR association
+    lidar_max_euclidean: 300.0      # Additional max distance (mm) track <-> LiDAR object (0 = off)
+    lidar_min_score: 0.0            # LiDAR objects with a lower score are ignored
+
     # --- Subscriber topics ---
     image_subscriber: "/camera/image/undistorted"
     object_detection_subscriber: "/object_detection/object"
     sign_detection_subscriber: "/object_detection/sign"
     crossing_detection_subscriber: "/crossing_detection/result"
+    lidar_subscriber: "/object_detection_lidar/objects"
     state_subscriber: "/tracking/state"
 
     # --- Publisher topics ---

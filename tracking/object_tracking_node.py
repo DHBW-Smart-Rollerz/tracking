@@ -16,6 +16,8 @@ import time
 
 
 import rclpy
+from sensor_msgs.msg import PointCloud2
+from sensor_msgs_py import point_cloud2
 from smarty_utils.enums import NodeState
 from smarty_utils.smarty_node import SmartyNode
 from state_msgs.msg import Float32ArrayStamped
@@ -56,6 +58,7 @@ class ObjectTrackingNode(SmartyNode):
                 "object_detection_subscriber": None,
                 "sign_detection_subscriber": None,
                 "crossing_detection_subscriber": None,
+                "lidar_subscriber": None,
                 # Publisher topics (nur noch einer!)
                 "state_publisher": None,
                 # Node settings
@@ -63,6 +66,12 @@ class ObjectTrackingNode(SmartyNode):
                 "debug": None,
                 "export_timing_csv": None,
                 "crossing_tracking_enabled": None,
+                # LiDAR fusion (object_detection_lidar)
+                "lidar_enabled": None,
+                "lidar_r_pos": None,
+                "lidar_max_distance": None,
+                "lidar_max_euclidean": None,
+                "lidar_min_score": None,
                 # Common parameters
                 "dt": None,
                 "publish_interval_ms": None,
@@ -120,6 +129,11 @@ class ObjectTrackingNode(SmartyNode):
                 "crossing_detection_subscriber": (
                     Float32MultiArray,
                     self.crossing_detection_callback,
+                    1,
+                ),
+                "lidar_subscriber": (
+                    PointCloud2,
+                    self.lidar_callback,
                     1,
                 ),
             },
@@ -221,10 +235,64 @@ class ObjectTrackingNode(SmartyNode):
 
     def object_detection_callback(self, msg: Float32ArrayStamped):
         self._update_latest_header(msg.header)
+        # With the LiDAR the object tracker is also stepped by lidar_callback, so
+        # dt must be measured from the last step of the tracker, not from the last
+        # camera detection (otherwise the tracks are predicted twice)
+        last = (
+            self.last_object_step_time
+            if self._param("lidar_enabled")
+            else self.last_object_time
+        )
         self.last_object_time = self._process_detection(
-            msg, self.object_tracker, "object", self.last_object_time
+            msg, self.object_tracker, "object", last
         )
         self.last_object_step_time = self.last_object_time
+
+    def lidar_callback(self, msg: PointCloud2):
+        """Update the object tracks with the LiDAR objects (fusion variant 1).
+
+        The objects of object_detection_lidar (/object_detection_lidar/objects,
+        one point per object in the vehicle frame, m) are converted into the
+        camera detection format (mm). The midpoint of the endpoints of the
+        visible contour corresponds to the midpoint of BL/BR of the camera.
+        """
+        if not self._param("lidar_enabled"):
+            return
+        now = self.get_clock().now()
+        dt = self._calculate_dt(self.last_object_step_time, now)
+        min_score = self._param("lidar_min_score")
+        detections = []
+        for p in point_cloud2.read_points(
+            msg,
+            field_names=("left_x", "left_y", "right_x", "right_y", "width", "score"),
+            skip_nans=True,
+        ):
+            left_x, left_y, right_x, right_y, width, score = (float(v) for v in p)
+            if score < min_score:
+                continue
+            detections.append(
+                {
+                    "class_id": -1,
+                    "score": score,
+                    "center": {
+                        "x": 500.0 * (left_x + right_x),
+                        "y": 500.0 * (left_y + right_y),
+                    },
+                    "width": 1000.0 * width,
+                }
+            )
+        matched = self.object_tracker.lidar_step(
+            detections,
+            dt=dt,
+            r_pos=self._param("lidar_r_pos"),
+            max_distance=self._param("lidar_max_distance"),
+            max_euclidean=self._param("lidar_max_euclidean"),
+        )
+        self.last_object_step_time = now
+        if self._debug:
+            self.get_logger().info(
+                f"LiDAR: {len(detections)} objects, {matched} tracks updated | dt={dt:.4f}s"
+            )
 
     def sign_detection_callback(self, msg: Float32ArrayStamped):
         self._update_latest_header(msg.header)

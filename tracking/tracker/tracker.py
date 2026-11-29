@@ -206,6 +206,82 @@ class MultiObjectTracker:
 
         return self.get_confirmed_tracks()
 
+    def lidar_step(
+        self,
+        detections: List[Dict],
+        dt: float,
+        r_pos: float,
+        max_distance: float,
+        max_euclidean: float = None,
+        score_alpha: float = 0.5,
+    ) -> int:
+        """
+        Update existing tracks with LiDAR measurements (fusion variant 1).
+
+        The LiDAR has no class, so its measurements are associated with all tracks
+        regardless of their class (Mahalanobis distance with the constant LiDAR
+        measurement noise r_pos, Hungarian algorithm, gating with max_distance).
+        Matched tracks get a Kalman update of their position, the LiDAR width and a
+        higher LiDAR confirmation (lidar_score, see Track.fused_score);
+        class and score stay those of the camera and the hits (confirmation) are
+        not increased. Unmatched LiDAR measurements are dropped, so the LiDAR
+        never creates tracks.
+
+        Args:
+            detections: LiDAR detections (same dict format as the camera)
+            dt: Time step in seconds since the last step of this tracker
+            r_pos: Measurement noise std dev of the LiDAR position [mm]
+            max_distance: Max. Mahalanobis distance for association
+            max_euclidean: Additional max. Euclidean distance [mm] between the
+                predicted track position and the LiDAR measurement (None: off).
+                The Mahalanobis gate grows with the track uncertainty, without
+                this gate a track can jump to another object (e.g. a leg) next
+                to it.
+            score_alpha: Smoothing of the LiDAR confirmation (lidar_score) of the
+                tracks: matched tracks move towards the LiDAR score, unmatched
+                ones decay towards 0. Used for the track confidence.
+
+        Returns:
+            Number of tracks updated by the LiDAR.
+        """
+        self.frame_count += 1
+        for track in self.tracks.values():
+            track.predict(dt)
+
+        track_ids = list(self.tracks.keys())
+        updated = set()
+        if track_ids and detections:
+            R = Track.lidar_noise_matrix(r_pos)
+            dist = self._compute_distance_matrix(detections, track_ids, R_override=R)
+            if max_euclidean:
+                pred = np.array(
+                    [self.tracks[t].get_predicted_measurement() for t in track_ids]
+                )
+                meas = np.array(
+                    [[d["center"]["x"], d["center"]["y"]] for d in detections]
+                )
+                eucl = np.linalg.norm(pred[:, None] - meas[None], axis=2)
+                # Pairs outside the gate get a cost above max_distance
+                dist = np.where(eucl > max_euclidean, max_distance + 1e3, dist)
+            for r, c in zip(*linear_sum_assignment(dist)):
+                if dist[r, c] <= max_distance:
+                    self.tracks[track_ids[r]].lidar_update(detections[c], R, score_alpha)
+                    updated.add(track_ids[r])
+        for tid in track_ids:
+            if tid not in updated:
+                self.tracks[tid].lidar_miss(score_alpha)
+        matched = len(updated)
+
+        ids_to_delete = [
+            tid
+            for tid, track in self.tracks.items()
+            if track.should_be_deleted(self.max_age, self.max_x, self.max_y)
+        ]
+        for tid in ids_to_delete:
+            del self.tracks[tid]
+            self.total_tracks_deleted += 1
+        return matched
+
     def _associate(
         self, detections: List[Dict]
     ) -> Tuple[List[int], List[int], List[int], List[int]]:
@@ -265,7 +341,7 @@ class MultiObjectTracker:
         )
 
     def _compute_distance_matrix(
-        self, detections: List[Dict], track_ids: List[int]
+        self, detections: List[Dict], track_ids: List[int], R_override=None
     ) -> np.ndarray:
         """
         Compute Mahalanobis distance matrix between tracks and detections.
@@ -311,8 +387,11 @@ class MultiObjectTracker:
                 )
 
                 # Distance-dependent innovation covariance S = H @ Σ @ H^T + R(d)
+                # (R_override: constant noise of another sensor, e.g. the LiDAR)
                 d = np.linalg.norm(z)
-                R_dynamic = track.get_R_at_distance(d)
+                R_dynamic = (
+                    track.get_R_at_distance(d) if R_override is None else R_override
+                )
                 S = track.covariance[0:2, 0:2] + R_dynamic
 
                 # Innovation (residual): difference between actual and predicted measurement
