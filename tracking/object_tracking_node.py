@@ -398,7 +398,7 @@ class ObjectTrackingNode(SmartyNode):
                     "class_id": int(data[i]),
                     "score": data[i + 5],
                     "center": {"x": (bl_x + br_x) / 2.0, "y": (bl_y + br_y) / 2.0},
-                    "width": abs(br_x - bl_x),
+                    "width": abs(br_y - bl_y),  # BL/BR lie side by side (y)
                     "bottom_left": {"x": bl_x, "y": bl_y},
                     "bottom_right": {"x": br_x, "y": br_y},
                 }
