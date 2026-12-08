@@ -121,6 +121,7 @@ class Track:
         self.time_since_update = 0  # Frames since last measurement update
         self.lidar_hits = 0  # Number of LiDAR updates (fusion)
         self.lidar_score = 0.0  # Smoothed score of the matched LiDAR objects (fusion)
+        self.time_since_lidar = float("inf")  # Seconds since the last LiDAR update
 
         # Store original detection for reference
         self.last_detection = detection
@@ -156,6 +157,7 @@ class Track:
 
         # Increment time since last update (will be reset if matched)
         self.time_since_update += 1
+        self.time_since_lidar += dt
 
     def measurement_update(self, detection: Dict) -> None:
         """
@@ -222,6 +224,7 @@ class Track:
         )
         self.time_since_update = 0
         self.lidar_hits += 1
+        self.time_since_lidar = 0.0
         self.lidar_score += score_alpha * (detection.get("score", 1.0) - self.lidar_score)
         self.width = detection.get("width", self.width)
 

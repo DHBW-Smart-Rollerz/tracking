@@ -267,6 +267,14 @@ class MultiObjectTracker:
                 if dist[r, c] <= max_distance:
                     self.tracks[track_ids[r]].lidar_update(detections[c], R, score_alpha)
                     updated.add(track_ids[r])
+            if max_euclidean:
+                # LiDAR confirmation (fusion variant 4) independent of the one-to-one
+                # assignment: a track counts as seen by the LiDAR if any LiDAR object
+                # lies within max_euclidean, even if a duplicate or new track (with
+                # a larger covariance, so a smaller Mahalanobis distance) got the
+                # Kalman update of this object
+                for r in np.flatnonzero(eucl.min(axis=1) <= max_euclidean):
+                    self.tracks[track_ids[r]].time_since_lidar = 0.0
         for tid in track_ids:
             if tid not in updated:
                 self.tracks[tid].lidar_miss(score_alpha)
@@ -504,12 +512,17 @@ class MultiObjectTracker:
             del self.tracks[track_id]
             self.total_tracks_deleted += 1
 
-    def get_confirmed_tracks(self) -> List[Dict]:
+    def get_confirmed_tracks(self, lidar_confirm_window: float = None) -> List[Dict]:
         """
         Get all confirmed tracks as dictionaries.
 
         Only confirmed tracks (hits >= min_hits, age >= min_age) are returned.
         These are the tracks that should be published/used.
+
+        Args:
+            lidar_confirm_window: Fusion variant 4 (LiDAR confirms): additionally
+                only tracks with a LiDAR update within the last
+                lidar_confirm_window seconds are returned (None: off)
 
         Returns:
             List of track dictionaries (from track.to_dict())
@@ -517,8 +530,14 @@ class MultiObjectTracker:
         confirmed = []
         # WICHTIG: .values() hinzufügen!
         for track in self.tracks.values():
-            if track.is_confirmed(min_hits=self.min_hits, min_age=self.min_age):
-                confirmed.append(track.to_dict())
+            if not track.is_confirmed(min_hits=self.min_hits, min_age=self.min_age):
+                continue
+            if (
+                lidar_confirm_window is not None
+                and track.time_since_lidar > lidar_confirm_window
+            ):
+                continue
+            confirmed.append(track.to_dict())
         return confirmed
 
     def get_all_tracks(self) -> List[Dict]:

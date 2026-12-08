@@ -72,6 +72,8 @@ class ObjectTrackingNode(SmartyNode):
                 "lidar_max_distance": None,
                 "lidar_max_euclidean": None,
                 "lidar_min_score": None,
+                "lidar_fusion_mode": None,
+                "lidar_confirm_window": None,
                 # Common parameters
                 "dt": None,
                 "publish_interval_ms": None,
@@ -294,6 +296,25 @@ class ObjectTrackingNode(SmartyNode):
                 f"LiDAR: {len(detections)} objects, {matched} tracks updated | dt={dt:.4f}s"
             )
 
+    def _lidar_confirm_window(self) -> float | None:
+        """Time window of the LiDAR confirmation of the output (None: off).
+
+        lidar_fusion_mode 1: the LiDAR only updates the camera tracks (variant 1).
+        lidar_fusion_mode 4: additionally only object tracks with a LiDAR update
+        within the last lidar_confirm_window seconds are published (variant 4,
+        LiDAR confirms). Without lidar_enabled always off.
+        """
+        if not self._param("lidar_enabled"):
+            return None
+        mode = self._param("lidar_fusion_mode")
+        if mode == 4:
+            return float(self._param("lidar_confirm_window"))
+        if mode != 1:
+            self.get_logger().warn(
+                f"lidar_fusion_mode {mode} unknown, using 1", throttle_duration_sec=10.0
+            )
+        return None
+
     def sign_detection_callback(self, msg: Float32ArrayStamped):
         self._update_latest_header(msg.header)
         self.last_sign_time = self._process_detection(
@@ -343,7 +364,11 @@ class ObjectTrackingNode(SmartyNode):
 
         # 2. Confirmed Tracks von allen drei Trackern einsammeln
         all_confirmed_tracks = []
-        all_confirmed_tracks.extend(self.object_tracker.get_confirmed_tracks())
+        all_confirmed_tracks.extend(
+            self.object_tracker.get_confirmed_tracks(
+                lidar_confirm_window=self._lidar_confirm_window()
+            )
+        )
         all_confirmed_tracks.extend(self.sign_tracker.get_confirmed_tracks())
         if self.crossing_tracker is not None:
             all_confirmed_tracks.extend(self.crossing_tracker.get_confirmed_tracks())
