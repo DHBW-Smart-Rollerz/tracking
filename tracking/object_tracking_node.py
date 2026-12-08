@@ -74,6 +74,7 @@ class ObjectTrackingNode(SmartyNode):
                 "lidar_min_score": None,
                 "lidar_fusion_mode": None,
                 "lidar_confirm_window": None,
+                "lidar_timeout": None,
                 # Common parameters
                 "dt": None,
                 "publish_interval_ms": None,
@@ -163,6 +164,7 @@ class ObjectTrackingNode(SmartyNode):
 
         # Timestamp of last process_step() call per tracker (for timer-based stepping)
         self.last_object_step_time = None
+        self.last_lidar_msg_time = None  # Receive time of the last LiDAR message
         self.last_sign_step_time = None
         self.last_crossing_step_time = None
 
@@ -261,6 +263,7 @@ class ObjectTrackingNode(SmartyNode):
         if not self._param("lidar_enabled"):
             return
         now = self.get_clock().now()
+        self.last_lidar_msg_time = now
         dt = self._calculate_dt(self.last_object_step_time, now)
         min_score = self._param("lidar_min_score")
         detections = []
@@ -303,11 +306,28 @@ class ObjectTrackingNode(SmartyNode):
         lidar_fusion_mode 4: additionally only object tracks with a LiDAR update
         within the last lidar_confirm_window seconds are published (variant 4,
         LiDAR confirms). Without lidar_enabled always off.
+
+        Fallback: if no LiDAR message (also an empty one) arrived within the last
+        lidar_timeout seconds (LiDAR, driver or node down), the filter is off and
+        all camera tracks are published as in mode 1, so a LiDAR failure does not
+        hide all objects.
         """
         if not self._param("lidar_enabled"):
             return None
         mode = self._param("lidar_fusion_mode")
         if mode == 4:
+            last = self.last_lidar_msg_time
+            age = (
+                None
+                if last is None
+                else (self.get_clock().now() - last).nanoseconds * 1e-9
+            )
+            if age is None or age > self._param("lidar_timeout"):
+                self.get_logger().warn(
+                    "No LiDAR messages, fusion mode 4 falls back to mode 1",
+                    throttle_duration_sec=5.0,
+                )
+                return None
             return float(self._param("lidar_confirm_window"))
         if mode != 1:
             self.get_logger().warn(

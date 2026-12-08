@@ -25,6 +25,7 @@ object_tracking_node:
     # 4: additionally only LiDAR-confirmed object tracks are published (variant 4)
     lidar_fusion_mode: 1
     lidar_confirm_window: 1.0       # Mode 4: max. time (s) since the last LiDAR update
+    lidar_timeout: 0.5              # Mode 4: no LiDAR message for this time (s) -> mode 1
 
     # --- Subscriber topics ---
     image_subscriber: "/camera/image/undistorted"
