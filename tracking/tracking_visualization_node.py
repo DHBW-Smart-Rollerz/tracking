@@ -14,6 +14,7 @@ from PIL import ImageDraw, ImageFont
 from sensor_msgs.msg import Image
 from smarty_utils.enums import NodeState
 from smarty_utils.smarty_node import SmartyNode
+from state_msgs.msg import Float32ArrayStamped
 from std_msgs.msg import Float32MultiArray
 
 # Import der neuen Custom Messages
@@ -73,12 +74,12 @@ class TrackingVisualizationNode(SmartyNode):
                     1,
                 ),
                 "object_detection_subscriber": (
-                    Float32MultiArray,
+                    Float32ArrayStamped,
                     self.object_detection_callback,
                     1,
                 ),
                 "sign_detection_subscriber": (
-                    Float32MultiArray,
+                    Float32ArrayStamped,
                     self.sign_detection_callback,
                     1,
                 ),
@@ -203,11 +204,11 @@ class TrackingVisualizationNode(SmartyNode):
         except Exception as e:
             self.get_logger().error(f"Failed to convert image: {e}")
 
-    def object_detection_callback(self, msg: Float32MultiArray):
+    def object_detection_callback(self, msg: Float32ArrayStamped):
         self.latest_object_detections = self.parse_detections(msg)
         self.last_obj_det_time = self.get_clock().now()
 
-    def sign_detection_callback(self, msg: Float32MultiArray):
+    def sign_detection_callback(self, msg: Float32ArrayStamped):
         self.latest_sign_detections = self.parse_detections(msg)
         self.last_sign_det_time = self.get_clock().now()
 
@@ -265,7 +266,7 @@ class TrackingVisualizationNode(SmartyNode):
     #  Message parsing (nur noch für Detections)                          #
     # ------------------------------------------------------------------ #
 
-    def parse_detections(self, msg: Float32MultiArray):
+    def parse_detections(self, msg: Float32ArrayStamped | Float32MultiArray):
         data = msg.data
         if len(data) == 0:
             return []

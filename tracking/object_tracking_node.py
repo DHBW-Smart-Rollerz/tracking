@@ -18,7 +18,8 @@ import time
 import rclpy
 from smarty_utils.enums import NodeState
 from smarty_utils.smarty_node import SmartyNode
-from std_msgs.msg import Float32MultiArray
+from state_msgs.msg import Float32ArrayStamped
+from std_msgs.msg import Float32MultiArray, Header
 
 import std_msgs
 import std_msgs.msg
@@ -107,12 +108,12 @@ class ObjectTrackingNode(SmartyNode):
             },
             subscribed_topics={
                 "object_detection_subscriber": (
-                    Float32MultiArray,
+                    Float32ArrayStamped,
                     self.object_detection_callback,
                     1,
                 ),
                 "sign_detection_subscriber": (
-                    Float32MultiArray,
+                    Float32ArrayStamped,
                     self.sign_detection_callback,
                     1,
                 ),
@@ -135,6 +136,9 @@ class ObjectTrackingNode(SmartyNode):
             self.crossing_tracker = self._create_tracker("crossing", id_offset=20000)
         else:
             self.crossing_tracker = None
+
+        # Header of the newest camera frame whose detections were processed
+        self.latest_header = Header()
 
         # Timestamp tracking for dynamic dt calculation
         self.last_object_time = None
@@ -205,13 +209,25 @@ class ObjectTrackingNode(SmartyNode):
 
         return current_time
 
-    def object_detection_callback(self, msg: Float32MultiArray):
+    def _update_latest_header(self, header: Header) -> None:
+        """Remember the header of the newest camera frame with detections."""
+        new_stamp = (header.stamp.sec, header.stamp.nanosec)
+        latest_stamp = (
+            self.latest_header.stamp.sec,
+            self.latest_header.stamp.nanosec,
+        )
+        if new_stamp >= latest_stamp:
+            self.latest_header = header
+
+    def object_detection_callback(self, msg: Float32ArrayStamped):
+        self._update_latest_header(msg.header)
         self.last_object_time = self._process_detection(
             msg, self.object_tracker, "object", self.last_object_time
         )
         self.last_object_step_time = self.last_object_time
 
-    def sign_detection_callback(self, msg: Float32MultiArray):
+    def sign_detection_callback(self, msg: Float32ArrayStamped):
+        self._update_latest_header(msg.header)
         self.last_sign_time = self._process_detection(
             msg, self.sign_tracker, "sign", self.last_sign_time
         )
@@ -254,7 +270,8 @@ class ObjectTrackingNode(SmartyNode):
                 setattr(self, last_step_attr, now)
 
         # 1. State Message vorbereiten
-        state_msg = state_msgs.msg.State()
+        # The state carries the header of the newest camera frame it contains
+        state_msg = state_msgs.msg.State(header=self.latest_header)
 
         # 2. Confirmed Tracks von allen drei Trackern einsammeln
         all_confirmed_tracks = []
@@ -289,8 +306,8 @@ class ObjectTrackingNode(SmartyNode):
     # Message parsing
     # -------------------------------------------------------------------------
 
-    def parse_detections(self, msg: Float32MultiArray):
-        """Parse the Float32MultiArray into individual detections."""
+    def parse_detections(self, msg: Float32ArrayStamped | Float32MultiArray):
+        """Parse the flat detection array into individual detections."""
         data = msg.data
         values_per_detection = 6
 

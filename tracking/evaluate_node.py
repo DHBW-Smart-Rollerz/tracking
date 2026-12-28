@@ -32,7 +32,7 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import Image
-from std_msgs.msg import Float32MultiArray
+from state_msgs.msg import Float32ArrayStamped
 
 import state_msgs.msg
 
@@ -267,9 +267,11 @@ class EvaluationNode(Node):
         if self.mode == "detection":
             obj_topic = self.get_parameter("object_det_topic").value
             sign_topic = self.get_parameter("sign_det_topic").value
-            self.create_subscription(Float32MultiArray, obj_topic, self._obj_det_cb, 10)
             self.create_subscription(
-                Float32MultiArray, sign_topic, self._sign_det_cb, 10
+                Float32ArrayStamped, obj_topic, self._obj_det_cb, 10
+            )
+            self.create_subscription(
+                Float32ArrayStamped, sign_topic, self._sign_det_cb, 10
             )
             self.get_logger().info(
                 f"Modus DETECTION | Topics: {obj_topic}, {sign_topic}"
@@ -289,10 +291,10 @@ class EvaluationNode(Node):
     # Detection / Tracking Callbacks
     # -------------------------------------------------------------------------
 
-    def _obj_det_cb(self, msg: Float32MultiArray):
+    def _obj_det_cb(self, msg: Float32ArrayStamped):
         self.latest_obj_detections = self._parse_float_array(msg)
 
-    def _sign_det_cb(self, msg: Float32MultiArray):
+    def _sign_det_cb(self, msg: Float32ArrayStamped):
         self.latest_sign_detections = self._parse_float_array(msg)
 
     def _tracking_cb(self, msg: state_msgs.msg.State):
@@ -384,10 +386,10 @@ class EvaluationNode(Node):
     # -------------------------------------------------------------------------
 
     def _parse_float_array(
-        self, msg: Float32MultiArray
+        self, msg: Float32ArrayStamped
     ) -> list[tuple[int, float, float]]:
         """
-        Parsed Float32MultiArray-Detection-Nachricht.
+        Parsed Float32ArrayStamped-Detection-Nachricht.
         Format: [class_id, bl_x, bl_y, br_x, br_y, score] je Detection.
         Gibt den unteren Mittelpunkt zurück (Mittelpunkt zwischen bl und br).
         """

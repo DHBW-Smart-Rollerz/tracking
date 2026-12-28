@@ -59,8 +59,8 @@ $ ros2 run rviz2 rviz2
 
 | Topic | Message Type | Source |
 |---|---|---|
-| `/object_detection/object` | `Float32MultiArray` | Moving objects (vehicles, pedestrians) |
-| `/object_detection/sign` | `Float32MultiArray` | Traffic signs |
+| `/object_detection/object` | `state_msgs/Float32ArrayStamped` | Moving objects (vehicles, pedestrians) |
+| `/object_detection/sign` | `state_msgs/Float32ArrayStamped` | Traffic signs |
 | `/crossing_detection/result` | `Float32MultiArray` | Intersection lane markings *(only if `crossing_tracking_enabled: true`)* |
 
 **Detection data structure (flattened array, 6 values per detection):**
@@ -83,7 +83,7 @@ $ ros2 run rviz2 rviz2
 |---|---|
 | `/tracking/state` | `state_msgs/State` |
 
-The message contains an array of `TrackedObject` entries (all three trackers bundled):
+The `header` of the message is the header of the newest camera frame whose object or sign detections were processed, so the state can be traced back to its camera image. The message contains an array of `TrackedObject` entries (all three trackers bundled):
 
 | Field | Type | Description |
 |---|---|---|
